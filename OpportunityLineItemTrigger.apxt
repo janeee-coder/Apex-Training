@@ -1,0 +1,9 @@
+trigger OpportunityLineItemTrigger on OpportunityLineItem (after insert, after update, before delete) {
+    if (Trigger.isAfter && Trigger.isInsert) {
+        OpportunityLineItemTriggerHandler.handleAfterInsert(Trigger.new);
+    } else if (Trigger.isAfter && Trigger.isUpdate) {
+        OpportunityLineItemTriggerHandler.handleAfterUpdate(Trigger.new, Trigger.oldMap);
+    } else if (Trigger.isBefore && Trigger.isDelete) {
+        OpportunityLineItemTriggerHandler.handleBeforeDelete(Trigger.oldMap);
+    }
+}
