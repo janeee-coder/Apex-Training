@@ -1,0 +1,140 @@
+public with sharing class OpportunityLineItemTriggerHandler {
+
+    public static void handleAfterInsert(List<OpportunityLineItem> newOlis) {
+        if (newOlis == null || newOlis.isEmpty()) {
+            return;
+        }
+
+        Set<Id> oliIdsSet = new Set<Id>();
+        Set<Id> oppIds = new Set<Id>();
+        Set<String> oliIdsStr = new Set<String>();
+
+        for (OpportunityLineItem oli : newOlis) {
+            oliIdsSet.add(oli.Id);
+            oppIds.add(oli.OpportunityId);
+            oliIdsStr.add(String.valueOf(oli.Id));
+        }
+
+        List<OpportunityLineItem> freshOlis = [
+            SELECT Id, Name, OpportunityId, Quantity, UnitPrice, TotalPrice
+            FROM OpportunityLineItem
+            WHERE Id IN :oliIdsSet
+        ];
+
+        Map<Id, Id> oppToSoIdMap = new Map<Id, Id>();
+        for (Sales_Order__c so : [
+            SELECT Id, Opportunity__c
+            FROM Sales_Order__c
+            WHERE Opportunity__c IN :oppIds
+        ]) {
+            oppToSoIdMap.put(so.Opportunity__c, so.Id);
+        }
+
+        Set<String> existingOliIds = new Set<String>();
+        for (Sales_Order_Line__c existingSol : [
+            SELECT Opportunity_Line_Item_Id__c
+            FROM Sales_Order_Line__c
+            WHERE Opportunity_Line_Item_Id__c IN :oliIdsStr
+        ]) {
+            existingOliIds.add(existingSol.Opportunity_Line_Item_Id__c);
+        }
+
+        List<Sales_Order_Line__c> linesToInsert = new List<Sales_Order_Line__c>();
+        for (OpportunityLineItem oli : freshOlis) {
+            String oliIdStr = String.valueOf(oli.Id);
+            Id parentSoId = oppToSoIdMap.get(oli.OpportunityId);
+
+            if (parentSoId != null && !existingOliIds.contains(oliIdStr)) {
+                String lineName = (oli.Name != null ? oli.Name : 'Line Item');
+                Decimal total = (oli.Quantity != null && oli.UnitPrice != null)
+                    ? (oli.Quantity * oli.UnitPrice)
+                    : oli.TotalPrice;
+
+                linesToInsert.add(new Sales_Order_Line__c(
+                    Name = lineName,
+                    Name__c = lineName,
+                    Sales_Order__c = parentSoId,
+                    Opportunity_Line_Item_Id__c = oliIdStr,
+                    Quantity__c = oli.Quantity,
+                    Unit_Price__c = oli.UnitPrice,
+                    Total_Price__c = total
+                ));
+            }
+        }
+
+        if (!linesToInsert.isEmpty()) {
+            insert linesToInsert;
+        }
+    }
+
+    public static void handleAfterUpdate(List<OpportunityLineItem> newOlis, Map<Id, OpportunityLineItem> oldOliMap) {
+        if (newOlis == null || newOlis.isEmpty()) {
+            return;
+        }
+
+        Set<Id> oliIdsSet = oldOliMap.keySet();
+        Set<String> oliIdsStr = new Set<String>();
+        for (Id oliId : oliIdsSet) {
+            oliIdsStr.add(String.valueOf(oliId));
+        }
+
+        List<OpportunityLineItem> freshOlis = [
+            SELECT Id, Name, Quantity, UnitPrice, TotalPrice
+            FROM OpportunityLineItem
+            WHERE Id IN :oliIdsSet
+        ];
+
+        Map<String, Sales_Order_Line__c> oliToSolMap = new Map<String, Sales_Order_Line__c>();
+        for (Sales_Order_Line__c sol : [
+            SELECT Id, Name, Name__c, Opportunity_Line_Item_Id__c, Quantity__c, Unit_Price__c, Total_Price__c
+            FROM Sales_Order_Line__c
+            WHERE Opportunity_Line_Item_Id__c IN :oliIdsStr
+        ]) {
+            oliToSolMap.put(sol.Opportunity_Line_Item_Id__c, sol);
+        }
+
+        List<Sales_Order_Line__c> linesToUpdate = new List<Sales_Order_Line__c>();
+        for (OpportunityLineItem oli : freshOlis) {
+            String oliIdStr = String.valueOf(oli.Id);
+            if (oliToSolMap.containsKey(oliIdStr)) {
+                Sales_Order_Line__c sol = oliToSolMap.get(oliIdStr);
+                String lineName = (oli.Name != null ? oli.Name : 'Line Item');
+                Decimal total = (oli.Quantity != null && oli.UnitPrice != null)
+                    ? (oli.Quantity * oli.UnitPrice)
+                    : oli.TotalPrice;
+
+                sol.Name = lineName;
+                sol.Name__c = lineName;
+                sol.Quantity__c = oli.Quantity;
+                sol.Unit_Price__c = oli.UnitPrice;
+                sol.Total_Price__c = total;
+                linesToUpdate.add(sol);
+            }
+        }
+
+        if (!linesToUpdate.isEmpty()) {
+            update linesToUpdate;
+        }
+    }
+
+    public static void handleBeforeDelete(Map<Id, OpportunityLineItem> oldOliMap) {
+        if (oldOliMap == null || oldOliMap.isEmpty()) {
+            return;
+        }
+
+        Set<String> oliIdsStr = new Set<String>();
+        for (Id oliId : oldOliMap.keySet()) {
+            oliIdsStr.add(String.valueOf(oliId));
+        }
+
+        List<Sales_Order_Line__c> linesToDelete = [
+            SELECT Id
+            FROM Sales_Order_Line__c
+            WHERE Opportunity_Line_Item_Id__c IN :oliIdsStr
+        ];
+
+        if (!linesToDelete.isEmpty()) {
+            delete linesToDelete;
+        }
+    }
+}
