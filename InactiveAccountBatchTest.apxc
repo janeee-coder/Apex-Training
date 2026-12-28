@@ -1,0 +1,85 @@
+@isTest
+private class InactiveAccountBatchTest {
+
+    @testSetup
+    static void setupData() {
+        List<Account> accs = new List<Account>{
+            new Account(Name = 'Old Activity Active', Account_Status__c = 'Active'),
+            new Account(Name = 'Recent Activity Active', Account_Status__c = 'Active'),
+            new Account(Name = 'No Activity Active', Account_Status__c = 'Active'),
+            new Account(Name = 'Old Activity Already Inactive', Account_Status__c = 'Inactive')
+        };
+        insert accs;
+
+        List<Task> tasks = new List<Task>{
+            new Task(
+                WhatId = accs[0].Id,
+                Subject = 'Old Call',
+                Status = 'Completed',
+                ActivityDate = Date.today().addDays(-95)
+            ),
+            new Task(
+                WhatId = accs[1].Id,
+                Subject = 'Recent Call',
+                Status = 'Completed',
+                ActivityDate = Date.today().addDays(-10)
+            ),
+            new Task(
+                WhatId = accs[3].Id,
+                Subject = 'Very Old Call',
+                Status = 'Completed',
+                ActivityDate = Date.today().addDays(-120)
+            )
+        };
+        insert tasks;
+    }
+
+    @isTest
+    static void testBatchMarksOnlyEligibleAccountsInactive() {
+        Test.startTest();
+        Database.executeBatch(new InactiveAccountBatch(), 200);
+        Test.stopTest();
+
+        Map<String, Account> accByName = new Map<String, Account>();
+        for (Account acc : [SELECT Id, Name, Account_Status__c FROM Account]) {
+            accByName.put(acc.Name, acc);
+        }
+
+        System.assertEquals(
+            'Inactive',
+            accByName.get('Old Activity Active').Account_Status__c,
+            'Active Account with activity > 90 days ago should become Inactive'
+        );
+        System.assertEquals(
+            'Active',
+            accByName.get('Recent Activity Active').Account_Status__c,
+            'Active Account with recent activity should stay Active'
+        );
+        System.assertEquals(
+            'Active',
+            accByName.get('No Activity Active').Account_Status__c,
+            'Active Account with no recorded activity should be excluded'
+        );
+        System.assertEquals(
+            'Inactive',
+            accByName.get('Old Activity Already Inactive').Account_Status__c,
+            'Already Inactive Account should remain Inactive'
+        );
+    }
+
+    @isTest
+    static void testSchedulerExecutesBatch() {
+        String cronExp = '0 0 0 * * ?'; // Daily at 12:00 AM
+
+        Test.startTest();
+        String jobId = System.schedule('Inactive Account Daily Job', cronExp, new InactiveAccountScheduler());
+        Test.stopTest();
+
+        CronTrigger ct = [
+            SELECT Id, CronExpression, TimesTriggered
+            FROM CronTrigger
+            WHERE Id = :jobId
+        ];
+        System.assertEquals(cronExp, ct.CronExpression, 'CRON expression should match daily midnight schedule');
+    }
+}
