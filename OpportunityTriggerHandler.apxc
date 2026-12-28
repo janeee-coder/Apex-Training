@@ -1,0 +1,90 @@
+public with sharing class OpportunityTriggerHandler {
+
+    public static void handleAfterInsert(List<Opportunity> newOpps) {
+        if (newOpps == null || newOpps.isEmpty()) {
+            return;
+        }
+
+        List<Sales_Order__c> soToInsert = new List<Sales_Order__c>();
+        for (Opportunity opp : newOpps) {
+            String soName = (opp.Name != null ? opp.Name : 'Sales Order');
+            soToInsert.add(new Sales_Order__c(
+                Name = soName,
+                Name__c = soName,
+                Opportunity__c = opp.Id,
+                Stage__c = opp.StageName,
+                Close_Date__c = opp.CloseDate,
+                Amount__c = opp.Amount
+            ));
+        }
+
+        if (!soToInsert.isEmpty()) {
+            insert soToInsert;
+        }
+    }
+
+    public static void handleAfterUpdate(List<Opportunity> newOpps, Map<Id, Opportunity> oldOppMap) {
+        if (newOpps == null || newOpps.isEmpty()) {
+            return;
+        }
+
+        Set<Id> oppIds = oldOppMap.keySet();
+        Map<Id, Sales_Order__c> oppToSoMap = new Map<Id, Sales_Order__c>();
+        for (Sales_Order__c so : [
+            SELECT Id, Name, Name__c, Opportunity__c, Stage__c, Close_Date__c, Amount__c
+            FROM Sales_Order__c
+            WHERE Opportunity__c IN :oppIds
+        ]) {
+            oppToSoMap.put(so.Opportunity__c, so);
+        }
+
+        List<Sales_Order__c> soToUpdate = new List<Sales_Order__c>();
+        for (Opportunity opp : newOpps) {
+            if (oppToSoMap.containsKey(opp.Id)) {
+                Sales_Order__c so = oppToSoMap.get(opp.Id);
+                String soName = (opp.Name != null ? opp.Name : 'Sales Order');
+                so.Name = soName;
+                so.Name__c = soName;
+                so.Stage__c = opp.StageName;
+                so.Close_Date__c = opp.CloseDate;
+                so.Amount__c = opp.Amount;
+                soToUpdate.add(so);
+            }
+        }
+
+        if (!soToUpdate.isEmpty()) {
+            update soToUpdate;
+        }
+    }
+
+    public static void handleBeforeDelete(Map<Id, Opportunity> oldOppMap) {
+        if (oldOppMap == null || oldOppMap.isEmpty()) {
+            return;
+        }
+
+        Set<Id> oppIds = oldOppMap.keySet();
+        List<Sales_Order__c> soToDelete = [
+            SELECT Id
+            FROM Sales_Order__c
+            WHERE Opportunity__c IN :oppIds
+        ];
+
+        if (!soToDelete.isEmpty()) {
+            Set<Id> soIds = new Set<Id>();
+            for (Sales_Order__c so : soToDelete) {
+                soIds.add(so.Id);
+            }
+
+            List<Sales_Order_Line__c> solToDelete = [
+                SELECT Id
+                FROM Sales_Order_Line__c
+                WHERE Sales_Order__c IN :soIds
+            ];
+            if (!solToDelete.isEmpty()) {
+                delete solToDelete;
+            }
+
+            delete soToDelete;
+        }
+    }
+}
