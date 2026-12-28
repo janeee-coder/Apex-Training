@@ -1,0 +1,137 @@
+@isTest
+private class SalesOrderSyncTest {
+
+    @testSetup
+    static void setupData() {
+        Product2 prod = new Product2(Name = 'Test Product', IsActive = true);
+        insert prod;
+
+        Id stdPricebookId = Test.getStandardPricebookId();
+        PricebookEntry pbe = new PricebookEntry(
+            Pricebook2Id = stdPricebookId,
+            Product2Id = prod.Id,
+            UnitPrice = 100,
+            IsActive = true
+        );
+        insert pbe;
+    }
+
+    @isTest
+    static void testOpportunityAndLineItemSync() {
+        PricebookEntry pbe = [SELECT Id FROM PricebookEntry LIMIT 1];
+
+
+        Opportunity opp = new Opportunity(
+            Name = 'Sync Opp',
+            StageName = 'Prospecting',
+            CloseDate = Date.today().addDays(30),
+            Amount = 500
+        );
+        insert opp;
+
+        Sales_Order__c so = [
+            SELECT Id, Name, Amount__c, Stage__c, Close_Date__c
+            FROM Sales_Order__c
+            WHERE Opportunity__c = :opp.Id
+        ];
+        System.assertEquals('Prospecting', so.Stage__c, 'Stage should sync on insert');
+        System.assertEquals(500, so.Amount__c, 'Amount should sync on insert');
+
+
+        OpportunityLineItem oli = new OpportunityLineItem(
+            OpportunityId = opp.Id,
+            PricebookEntryId = pbe.Id,
+            Quantity = 2,
+            UnitPrice = 100
+        );
+        insert oli;
+
+        Sales_Order_Line__c sol = [
+            SELECT Id, Quantity__c, Unit_Price__c, Total_Price__c
+            FROM Sales_Order_Line__c
+            WHERE Sales_Order__c = :so.Id
+        ];
+        System.assertEquals(2, sol.Quantity__c, 'Quantity should sync on insert');
+        System.assertEquals(200, sol.Total_Price__c, 'Total Price should sync on insert');
+
+        Test.startTest();
+     
+        Opportunity oppToUpdate = new Opportunity(Id = opp.Id, StageName = 'Qualification');
+        update oppToUpdate;
+
+        Sales_Order__c updatedSo = [SELECT Stage__c, Amount__c FROM Sales_Order__c WHERE Id = :so.Id];
+        System.assertEquals('Qualification', updatedSo.Stage__c, 'Stage should sync on update');
+        System.assertEquals(200, updatedSo.Amount__c, 'Amount should reflect line item total');
+
+        
+        OpportunityLineItem oliToUpdate = new OpportunityLineItem(
+            Id = oli.Id,
+            Quantity = 5,
+            UnitPrice = 100
+        );
+        update oliToUpdate;
+
+        Sales_Order_Line__c updatedSol = [
+            SELECT Quantity__c, Unit_Price__c, Total_Price__c
+            FROM Sales_Order_Line__c
+            WHERE Id = :sol.Id
+        ];
+        System.assertEquals(5, updatedSol.Quantity__c, 'Quantity should sync on update');
+        System.assertEquals(500, updatedSol.Total_Price__c, 'Total Price should sync on update');
+
+       
+        delete oliToUpdate;
+        System.assertEquals(0, [SELECT COUNT() FROM Sales_Order_Line__c WHERE Sales_Order__c = :so.Id], 'SOL should be deleted');
+
+        
+        OpportunityLineItem oli2 = new OpportunityLineItem(
+            OpportunityId = opp.Id,
+            PricebookEntryId = pbe.Id,
+            Quantity = 1,
+            UnitPrice = 100
+        );
+        insert oli2;
+
+       
+        delete oppToUpdate;
+        Test.stopTest();
+
+        System.assertEquals(0, [SELECT COUNT() FROM Sales_Order__c WHERE Opportunity__c = :opp.Id], 'SO should be deleted');
+        System.assertEquals(0, [SELECT COUNT() FROM Sales_Order_Line__c WHERE Sales_Order__c = :so.Id], 'SOLs should be deleted');
+    }
+
+    @isTest
+    static void testBulkOperations() {
+        PricebookEntry pbe = [SELECT Id FROM PricebookEntry LIMIT 1];
+
+        List<Opportunity> opps = new List<Opportunity>();
+        for (Integer i = 0; i < 200; i++) {
+            opps.add(new Opportunity(
+                Name = 'Bulk Opp ' + i,
+                StageName = 'Prospecting',
+                CloseDate = Date.today().addDays(15),
+                Amount = 500
+            ));
+        }
+
+        Test.startTest();
+        insert opps;
+
+        List<OpportunityLineItem> olis = new List<OpportunityLineItem>();
+        for (Opportunity opp : opps) {
+            olis.add(new OpportunityLineItem(
+                OpportunityId = opp.Id,
+                PricebookEntryId = pbe.Id,
+                Quantity = 5,
+                UnitPrice = 100
+            ));
+        }
+        insert olis;
+
+        delete opps;
+        Test.stopTest();
+
+        System.assertEquals(0, [SELECT COUNT() FROM Sales_Order__c], 'All bulk SOs should be deleted');
+        System.assertEquals(0, [SELECT COUNT() FROM Sales_Order_Line__c], 'All bulk SOLs should be deleted');
+    }
+}
