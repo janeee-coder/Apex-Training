@@ -1,0 +1,7 @@
+public class InactiveAccountScheduler implements Schedulable {
+
+    public void execute(SchedulableContext sc) {
+        InactiveAccountBatch batch = new InactiveAccountBatch();
+        Database.executeBatch(batch, 200);
+    }
+}
